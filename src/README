@@ -1,0 +1,162 @@
+# Bike Trip GPS Data Analyzer
+
+## Dataset Overview
+
+Four days of GPS cycling data captured along the East Coast (Richmond, VA → Baltimore, MD and back). The dataset contains **223,983 track-point records** spread across four JSON files (`day1.json` – `day4.json`). Each record is a JSON array with 11 fields captured approximately once per second:
+
+| Index | Field | Unit |
+|-------|-------|------|
+| 0 | Timestamp (Garmin epoch) | add 631065600 → Unix UTC |
+| 1 | Distance from ride start | meters |
+| 2 | Heart rate | bpm |
+| 3 | Speed | m/s |
+| 4 | Altitude | meters |
+| 5 | Latitude | decimal degrees |
+| 6 | Longitude | decimal degrees |
+| 7 | Power | watts |
+| 8 | Cadence | rpm |
+| 9 | Temperature | °C |
+| 10 | Radar array | [[dist_behind_m, approach_speed_m/s], …] |
+
+---
+
+## Problem 1 – Sorting: Peak Power Output Moments
+
+### Problem Definition
+
+> **"What are the top 10 peak power output moments across the entire four-day trip?"**
+
+Power output (watts) is the most direct measure of physical effort on a bike. Sorting all 223,983 records by power and reading the top 10 reveals the hardest single-second efforts of the entire week — useful for training analysis and identifying which terrain or conditions demand the most from the rider.
+
+This is a well-defined, appropriately scoped sorting problem: one numeric field, one dataset, one clear ranked output.
+
+### From Problem to Solution
+
+After reviewing the dataset structure, I identified power (index 7) as the most analytically interesting field for a sorting question — it directly measures rider effort and varies dramatically across the trip (0W coasting to 705W sprinting).
+
+The next decision was which sorting algorithm to implement. With 223,983 records, worst-case performance matters. Quick Sort was ruled out because it degrades to O(n²) on nearly-sorted data, which is a real risk since the raw data arrives sorted by timestamp. Heap Sort was considered but Merge Sort was chosen for its guaranteed O(n log n) performance, stability, and clean recursive structure that clearly demonstrates computer science fundamentals.
+
+The implementation uses `BikeDataRecord.sortCriteria = 7` to tell `compareTo()` to sort by power, then reads the top 10 from the end of the ascending-sorted list.
+
+### Algorithm: Merge Sort
+
+| Property | Value |
+|----------|-------|
+| Time Complexity | **O(n log n)** — guaranteed for all cases |
+| Space Complexity | **O(n)** — temporary sub-lists during merge |
+| Stable? | Yes — equal-power records preserve original order |
+
+Merge Sort recursively splits the list in half until reaching single elements (base case), then merges pairs of sorted halves back together by comparing front elements — always picking the smaller one first.
+
+### Results
+
+| Rank | Power (W) | Speed (kph) | Altitude (m) | Heart Rate (bpm) |
+|------|-----------|-------------|--------------|------------------|
+| 1  | 705 | 38.3 | 15.8 | 107 |
+| 2  | 697 | 25.7 | 49.6 | 113 |
+| 3  | 685 | 35.9 | 15.8 | 107 |
+| 4  | 663 | 38.7 | 15.6 | 107 |
+| 5  | 654 | 19.4 | 45.4 |  89 |
+| 6  | 620 | 28.0 | 49.6 | 112 |
+| 7  | 619 | 20.0 | 130.8 |  95 |
+| 8  | 610 | 34.6 | 16.0 | 107 |
+| 9  | 601 | 32.0 | 16.0 | 107 |
+| 10 | 600 | 23.7 | 15.2 |  80 |
+
+**Notable finding:** The peak 705W effort occurred at 38.3 kph at low altitude (15.8m), suggesting a flat-ground sprint rather than a climb. Rank 7 stands out — 619W at 130.8m altitude indicates a sustained climb effort, a very different kind of hard work.
+
+---
+
+## Problem 2 – Searching: High-Speed GPS Points
+
+### Problem Definition
+
+> **"Find all GPS track points where the rider's speed exceeded 10 m/s (36 kph), and report how many there are along with the top 10 fastest moments."**
+
+Identifying every moment the rider exceeded a speed threshold is a classic range-query problem. Instead of scanning the entire dataset linearly (O(n)), we can sort once by speed and then use Binary Search to instantly locate the boundary — reducing the search to O(log n).
+
+This is practically motivated: a coach or rider might want to audit every high-speed segment for safety or training review.
+
+### From Problem to Solution
+
+After establishing the sort infrastructure from Problem 1, the searching question naturally followed: what is the most efficient way to find all records meeting a condition on a numeric field?
+
+A HashMap approach was considered — discretize speed values into buckets and look up by key. However, this loses precision on continuous float values and adds complexity for no real benefit on a single threshold query.
+
+Binary Search on a speed-sorted list was the clear choice. After one Merge Sort pass (O(n log n)), any threshold query runs in O(log n) — roughly 18 comparisons to search 223,983 records. The search finds the **leftmost index** where speed ≥ threshold; every record at that index and beyond automatically qualifies, requiring no further scanning.
+
+### Algorithm: Merge Sort + Binary Search
+
+| Property | Value |
+|----------|-------|
+| Sort Time Complexity | **O(n log n)** |
+| Search Time Complexity | **O(log n)** |
+| Search Space Complexity | **O(1)** |
+| Comparisons to find boundary | ~18 (vs. up to 223,983 for linear scan) |
+
+### Results
+
+- **Threshold:** 10.0 m/s (36 kph)
+- **Binary search boundary index:** 214,593
+- **Total qualifying GPS points:** 9,390 **(4.19% of all records)**
+
+| Rank | Speed (kph) | Power (W) | Altitude (m) | Heart Rate (bpm) |
+|------|-------------|-----------|--------------|------------------|
+| 1  | 64.49 | 0 | 10.6 | 131 |
+| 2  | 64.09 | 0 | 11.8 | 131 |
+| 3  | 63.79 | 0 | 13.2 | 129 |
+| 4  | 63.79 | 0 | 52.6 | 106 |
+| 5  | 63.69 | 0 | 54.2 | 107 |
+| 6  | 63.69 | 0 | 56.0 | 107 |
+| 7  | 63.28 | 0 | 51.2 | 106 |
+| 8  | 62.88 | 0 |  9.2 | 135 |
+| 9  | 62.51 | 0 | 49.6 | 105 |
+| 10 | 62.51 | 0 | 57.6 | 107 |
+
+**Notable finding:** Every top-speed moment shows 0W power output — the rider was coasting, not pedaling. This is consistent with high-speed downhill segments where gravity does the work. The top speed of 64.49 kph is a realistic and impressive descent. Heart rate remaining above 100 bpm confirms the rider was still working aerobically even while coasting.
+
+---
+
+## How to Run
+
+```bash
+# From the project root:
+javac -cp .:org/json json/BikeDataRecord.java json/BikeDataReader.java json/BikeAnalyzer.java
+java  -cp .:org/json json.BikeAnalyzer
+```
+
+> **Note:** The `org/json` folder (provided in the course repository) must be on the classpath. On Windows, replace `:` with `;`. In IntelliJ, simply right-click `BikeAnalyzer` → Run.
+
+---
+
+## File Structure
+
+```
+LAB3/
+├── src/
+│   ├── json/
+│   │   ├── BikeAnalyzer.java     – Merge Sort, Binary Search, and main()
+│   │   ├── BikeDataReader.java   – JSON parser (provided by instructor)
+│   │   └── BikeDataRecord.java   – Data model + Comparable (all fields parsed)
+│   └── org/json/
+│       └── *.java                – JSON parsing library (provided by instructor)
+├── day1.json                     – GPS data, Day 1 (54,985 records)
+├── day2.json                     – GPS data, Day 2 (62,325 records)
+├── day3.json                     – GPS data, Day 3 (68,952 records)
+├── day4.json                     – GPS data, Day 4 (37,721 records)
+└── README.md
+```
+
+---
+
+## Summary
+
+| | Problem 1 | Problem 2 |
+|---|---|---|
+| **Question** | Top 10 peak power moments | All points where speed > 36 kph |
+| **Algorithm** | Merge Sort | Merge Sort + Binary Search |
+| **Sort Time Complexity** | O(n log n) | O(n log n) |
+| **Search Time Complexity** | N/A | O(log n) |
+| **Space Complexity** | O(n) | O(n) + O(1) |
+| **Records Analyzed** | 223,983 | 223,983 |
+| **Key Result** | Peak effort: 705W | 9,390 points above 36 kph (4.19%) |
